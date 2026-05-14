@@ -132,6 +132,17 @@ class BaseOptions():
     def parse(self, print=True):
 
         opt = self.gather_options()
+        if getattr(opt, 'global_only', False):
+            opt.use_local = False
+            opt.hair_local = False
+            opt.bg_local = False
+            opt.discriminator_local = False
+            opt.chamfer_loss = False
+            opt.continuity_loss = False
+            opt.nose_ae = False
+            opt.others_ae = False
+            opt.compactmask = False
+            opt.emphasis_conti_face = False
         if opt.use_local:
             opt.loadSize = opt.fineSize
         if opt.region_enm in [1,2]:

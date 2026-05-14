@@ -68,12 +68,16 @@ class APDrawingPPStyleModel(BaseModel):
         parser.set_defaults(chamfer_loss=True, dt_nonlinear='exp', lambda_chamfer=0.35, lambda_chamfer2=0.35)
         parser.set_defaults(nose_ae=True, others_ae=True, compactmask=True, MOUTH_H=56)
         parser.set_defaults(soft_border=1, batch_size=1, save_epoch_freq=25)
+        parser.add_argument('--global_only', action='store_true', help='train/test only the global generator and discriminator')
         parser.add_argument('--nnG_hairc', type=int, default=6, help='nnG for hair classifier')
         parser.add_argument('--use_resnet', action='store_true', help='use resnet for generator')
         parser.add_argument('--regarch', type=int, default=4, help='architecture for netRegressor')
         if is_train:
             parser.add_argument('--lambda_L1', type=float, default=100.0, help='weight for L1 loss')
             parser.add_argument('--lambda_local', type=float, default=25.0, help='weight for Local loss')
+            parser.add_argument('--lambda_GAN', type=float, default=1.0, help='weight for global GAN loss')
+            parser.add_argument('--line_l1_weight', type=float, default=0.0, help='extra L1 weight for dark target line pixels')
+            parser.add_argument('--line_l1_threshold', type=float, default=0.75, help='target intensity threshold [0,1] for weighted line L1')
             parser.set_defaults(netG_dt='unet_512')
             parser.set_defaults(netG_line='unet_512')
 
@@ -119,7 +123,7 @@ class APDrawingPPStyleModel(BaseModel):
         if self.isTrain and self.opt.chamfer_loss:
             self.visual_names += ['dt1', 'dt2']
             self.visual_names += ['dt1gt', 'dt2gt']
-        if self.isTrain and self.opt.soft_border:
+        if self.isTrain and self.opt.use_local and self.opt.soft_border:
             self.visual_names += ['mask']
         if not self.isTrain and self.opt.save2:
             self.visual_names = ['real_A', 'fake_B']
@@ -520,10 +524,24 @@ class APDrawingPPStyleModel(BaseModel):
             elif self.opt.gan_loss_strategy == 2:
                 self.loss_G_GAN_local = self.loss_G_GAN_local * 0.25
                 self.loss_G_GAN = self.loss_G_GAN + self.loss_G_GAN_local
+        self.loss_G_GAN = self.loss_G_GAN * self.opt.lambda_GAN
 
         # Second, G(A) = B
         if not self.opt.no_l1_loss:
-            self.loss_G_L1 = self.criterionL1(self.fake_B, self.real_B) * self.opt.lambda_L1
+            if self.opt.line_l1_weight > 0:
+                if self.real_B.shape[1] == 3:
+                    target_gray = self.real_B[:,0,...]*0.299+self.real_B[:,1,...]*0.587+self.real_B[:,2,...]*0.114
+                    target_gray = target_gray.unsqueeze(1)
+                else:
+                    target_gray = self.real_B
+                line_threshold = self.opt.line_l1_threshold * 2 - 1
+                line_mask = (target_gray < line_threshold).float()
+                if line_mask.shape[1] != self.real_B.shape[1]:
+                    line_mask = line_mask.repeat(1, self.real_B.shape[1], 1, 1)
+                weights = torch.ones_like(self.real_B) + line_mask * self.opt.line_l1_weight
+                self.loss_G_L1 = torch.mean(torch.abs(self.fake_B - self.real_B) * weights) * self.opt.lambda_L1
+            else:
+                self.loss_G_L1 = self.criterionL1(self.fake_B, self.real_B) * self.opt.lambda_L1
         
         if self.opt.use_local and not self.opt.no_G_local_loss:
             local_names = ['eyel','eyer','nose','mouth']

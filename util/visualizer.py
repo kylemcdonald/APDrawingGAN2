@@ -4,7 +4,12 @@ import ntpath
 import time
 from . import util
 from . import html
-from scipy.misc import imresize
+from PIL import Image
+
+
+def imresize(image, size, interp='bicubic'):
+    resample = Image.BICUBIC if interp == 'bicubic' else Image.BILINEAR
+    return np.array(Image.fromarray(image).resize((size[1], size[0]), resample))
 
 
 # save image to the disk
